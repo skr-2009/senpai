@@ -1,634 +1,103 @@
-const screens = {
-  home: document.getElementById("home-screen"),
-  card: document.getElementById("card-screen"),
-  hearts: document.getElementById("hearts-screen"),
-  notifications: document.getElementById("notifications-screen"),
-  chat: document.getElementById("chat-screen")
+const KEY = 'senpai-chat-v1';
+const themes = {ペリウィンクル:['#666BD0','#E9EAFE','#F8F9FD'],ブルー:['#347DB9','#E2F0FC','#F7FAFD'],ラベンダー:['#8064BC','#EEE8FA','#FAF8FD'],ピンク:['#BE6087','#FBE5EF','#FFF8FB'],オレンジ:['#B96D35','#FCE9D9','#FFFAF6'],グリーン:['#43856B','#E0F1E8','#F7FBF9'],イエロー:['#92731D','#FFF1C7','#FFFCF4'],モノトーン:['#41434C','#E9EAEE','#F7F7F8']};
+const stances=['気軽に話しかけてね！','まずは挨拶から！','予定を立ててお話ししたい！','今はそっとしておいてね。'];
+const app=document.querySelector('#app');
+let state, screen='title', tab='card', historyTab='sent', detailTab='basic', selected=null, page=0, search='', grade='', tag='', cardIndex=0, cardOrder=[], returnScreen='discover', storageWarning='';
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
+const user=()=>state.students.find(s=>s.id===state.current);
+const person=id=>state.students.find(s=>s.id===id);
+const settings=id=>state.settings[id] ||= {theme:'ペリウィンクル'};
+const heart=(from,to)=>state.hearts.some(h=>h.from===from&&h.to===to);
+const blocked=(a,b)=>state.blocks.some(x=>(x.from===a&&x.to===b)||(x.from===b&&x.to===a));
+let recoveryMode=false, holidayData={years:[],dates:{}}, effectTimer, profileMenuOpen=false;
+function save(){if(recoveryMode){storageWarning='保存データが破損しているため、初期化するまで変更は保存されません。';return}try{localStorage.setItem(KEY,JSON.stringify(state));storageWarning=''}catch{storageWarning='保存できません。ブラウザの保存設定や容量を確認してください。'} }
+function toast(t){const el=document.querySelector('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),2200)}
+function readableMain(hex){const rgb=hex.match(/[0-9a-f]{2}/gi).map(x=>parseInt(x,16));const luminance=values=>values.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);while((1.05/(luminance(rgb)+.05))<4.5){for(let i=0;i<3;i++)rgb[i]=Math.max(0,Math.floor(rgb[i]*.96))}return '#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('')}
+function applyTheme(){const t=themes[settings(state.current).theme]||themes.ペリウィンクル;['--main','--sub','--bg'].forEach((v,i)=>document.documentElement.style.setProperty(v,i===0?readableMain(t[i]):t[i]));}
+function visible(){return state.students.filter(s=>s.id!==state.current&&!blocked(s.id,state.current))}
+function resetCards(){cardOrder=visible().filter(s=>s.grade!==user()?.grade).map(s=>s.id);cardIndex=0}
+// Local Lucide SVG paths: https://lucide.dev/icons (see THIRD_PARTY_NOTICES.md).
+const iconPaths={
+ 'user-round':'<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+ 'compass':'<circle cx="12" cy="12" r="10"/><path d="m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36z"/>',
+ 'calendar-days':'<path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/>',
+ 'bell':'<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.617 14.17 18 12.94 18 9A6 6 0 0 0 6 9c0 3.94-1.617 5.17-2.738 6.326"/>',
+ 'heart':'<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>',
+ 'clock':'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+ 'map-pin':'<path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+ 'search':'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
+ 'settings':'<path d="M20 7h-9M14 17H5"/><circle cx="7" cy="7" r="3"/><circle cx="17" cy="17" r="3"/>',
+ 'ellipsis':'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+ 'chevron-right':'<path d="m9 18 6-6-6-6"/>'
 };
-
-const startBtn = document.getElementById("start-btn");
-const notificationsBtn = document.getElementById("notifications-btn");
-const showChatBtn = document.getElementById("show-chat-btn");
-const backFromNotificationsBtn = document.getElementById("back-from-notifications-btn");
-const backFromChatBtn = document.getElementById("back-from-chat-btn");
-const notifBadge = document.getElementById("notif-badge");
-const showHeartsBtn = document.getElementById("show-hearts-btn");
-const backToCardsBtn = document.getElementById("back-to-cards-btn");
-const heartBtn = document.getElementById("heart-btn");
-const skipBtn = document.getElementById("skip-btn");
-const profileCard = document.getElementById("profile-card");
-const sentHeartsList = document.getElementById("sent-hearts-list");
-const receivedHeartsList = document.getElementById("received-hearts-list");
-const inboxList = document.getElementById("inbox-list");
-const chatCandidatesList = document.getElementById("chat-candidates-list");
-const chatScheduleList = document.getElementById("chat-schedule-list");
-const availabilityList = document.getElementById("availability-list");
-const chatTargetTitle = document.getElementById("chat-target-title");
-const chatPlanForm = document.getElementById("chat-plan-form");
-const chatDateInput = document.getElementById("chat-date");
-const chatPlaceInput = document.getElementById("chat-place");
-const chatNoteInput = document.getElementById("chat-note");
-const feedback = document.getElementById("feedback");
-const notificationToast = document.getElementById("notification-toast");
-
-const SWIPE_THRESHOLD = 120;
-const RECEIVE_POLLING_MS = 15000;
-
-let students = [];
-let currentUser = null;
-let currentIndex = 0;
-let lastUnreadCount = 0;
-let toastTimerId;
-let selectedChatStudentId = null;
-
-const sentHeartIds = new Set();
-const readReceivedIds = new Set();
-const chatPlansByStudentId = new Map();
-
-const swipeState = {
-  active: false,
-  startX: 0,
-  deltaX: 0
-};
-
-function showScreen(screenName) {
-  Object.values(screens).forEach((screen) => {
-    if (screen) screen.classList.remove("active");
-  });
-
-  if (screens[screenName]) {
-    screens[screenName].classList.add("active");
-  }
-}
-
-function escapeHtml(text = "") {
-  return String(text)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function getReceivedStudents() {
-  if (!currentUser) return [];
-
-  return students.filter(
-    (student) =>
-      Array.isArray(student.receivedFrom) &&
-      student.receivedFrom.includes(currentUser.id)
-  );
-}
-
-function getChatCandidates() {
-  return [...students];
-}
-
-function formatDateTime(localDateTime) {
-  if (!localDateTime) return "";
-
-  const date = new Date(localDateTime);
-  if (Number.isNaN(date.getTime())) return localDateTime;
-
-  return date.toLocaleString("ja-JP", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
-}
-
-function getPlanStatusLabel(status) {
-  if (status === "accepted") return "先輩がOKしました";
-  if (status === "rejected") return "先輩から再調整の提案あり";
-  if (status === "proposed") return "確認依頼を送信済み";
-  return "下書き";
-}
-
-function showToast(message) {
-  if (!message || !notificationToast) return;
-
-  if (toastTimerId) window.clearTimeout(toastTimerId);
-
-  notificationToast.textContent = message;
-  notificationToast.classList.add("show");
-
-  toastTimerId = window.setTimeout(() => {
-    notificationToast.classList.remove("show");
-  }, 2800);
-}
-
-function updateNotificationState({ showToastOnIncrease = false } = {}) {
-  const unreadStudents = getReceivedStudents().filter(
-    (student) => !readReceivedIds.has(student.id)
-  );
-  const unreadCount = unreadStudents.length;
-
-  if (notifBadge) {
-    notifBadge.textContent = String(unreadCount);
-    notifBadge.classList.toggle("show", unreadCount > 0);
-  }
-
-  if (showToastOnIncrease && unreadCount > lastUnreadCount) {
-    const newest = unreadStudents[0];
-    if (newest) showToast(`💌 ${newest.name}さんから興味が届きました`);
-  }
-
-  lastUnreadCount = unreadCount;
-}
-
-function markReceivedAsRead() {
-  getReceivedStudents().forEach((student) => readReceivedIds.add(student.id));
-  updateNotificationState();
-}
-
-function applyCardDragStyle(deltaX) {
-  if (!profileCard) return;
-
-  const rotation = deltaX / 18;
-  profileCard.style.transform = `translateX(${deltaX}px) rotate(${rotation}deg)`;
-
-  const opacity = Math.min(Math.abs(deltaX) / SWIPE_THRESHOLD, 1);
-  profileCard.dataset.swipe = deltaX > 0 ? "right" : deltaX < 0 ? "left" : "none";
-  profileCard.style.setProperty("--swipe-opacity", opacity.toFixed(2));
-}
-
-function resetCardDragStyle(withTransition = true) {
-  if (!profileCard) return;
-
-  profileCard.classList.toggle("no-transition", !withTransition);
-  profileCard.style.transform = "";
-  profileCard.style.opacity = "1";
-  profileCard.style.setProperty("--swipe-opacity", "0");
-  profileCard.dataset.swipe = "none";
-}
-
-function renderCard() {
-  const student = students[currentIndex];
-  resetCardDragStyle(false);
-
-  if (!profileCard) return;
-
-  if (!student) {
-    profileCard.innerHTML = `
-      <div class="card-body">
-        <h3>表示できる先輩がいません</h3>
-        <p class="bio">もう一度最初から見たい場合はページを更新してください。</p>
-      </div>
-    `;
-    if (heartBtn) heartBtn.disabled = true;
-    if (skipBtn) skipBtn.disabled = true;
-    return;
-  }
-
-  if (heartBtn) heartBtn.disabled = false;
-  if (skipBtn) skipBtn.disabled = false;
-
-  const hashtags = Array.isArray(student.hashtags) ? student.hashtags : [];
-
-  profileCard.innerHTML = `
-    <div class="swipe-label swipe-like">興味あり ❤</div>
-    <div class="swipe-label swipe-skip">また今度</div>
-    <img class="profile-photo" src="${escapeHtml(student.photo)}" alt="${escapeHtml(student.name)}の写真" />
-    <div class="card-body">
-      <div class="name-row">
-        <h3>${escapeHtml(student.name)}</h3>
-        <span class="nickname">(${escapeHtml(student.nickname)})</span>
-        <span class="grade">${escapeHtml(student.grade)}</span>
-      </div>
-      <p class="intro">${escapeHtml(student.intro)}</p>
-      <p class="bio">${escapeHtml(student.bio)}</p>
-      <div class="tags">
-        ${hashtags.map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join("")}
-      </div>
-    </div>
-  `;
-}
-
-function moveNextCard() {
-  currentIndex += 1;
-  renderCard();
-}
-
-function sendHeart(student) {
-  if (sentHeartIds.has(student.id)) {
-    if (feedback) feedback.textContent = `${student.name}さんにはすでにハートを送っています`;
-    return false;
-  }
-
-  sentHeartIds.add(student.id);
-
-  if (feedback) {
-    feedback.textContent = `ハートを送りました：${student.name}さんに興味を送りました`;
-  }
-
-  renderHeartLists();
-  renderChatScreen();
-  return true;
-}
-
-function handleSkip() {
-  if (feedback) feedback.textContent = "また今度にしました";
-  moveNextCard();
-}
-
-function handleHeart() {
-  const student = students[currentIndex];
-  if (!student) return;
-  if (!sendHeart(student)) return;
-
-  moveNextCard();
-}
-
-function handleSwipeAction(direction) {
-  const student = students[currentIndex];
-  if (!student || !profileCard) return;
-
-  if (direction === "right") {
-    if (!sendHeart(student)) {
-      resetCardDragStyle(true);
-      return;
-    }
-  }
-
-  if (direction === "left" && feedback) {
-    feedback.textContent = "また今度にしました";
-  }
-
-  profileCard.classList.remove("no-transition");
-  profileCard.style.transform = `translateX(${direction === "right" ? 700 : -700}px) rotate(${direction === "right" ? 20 : -20}deg)`;
-  profileCard.style.opacity = "0";
-
-  window.setTimeout(() => {
-    profileCard.style.opacity = "1";
-    moveNextCard();
-  }, 180);
-}
-
-function onPointerDown(event) {
-  if (!students[currentIndex] || !profileCard) return;
-
-  swipeState.active = true;
-  swipeState.startX = event.clientX;
-  swipeState.deltaX = 0;
-  profileCard.classList.add("no-transition");
-  profileCard.setPointerCapture(event.pointerId);
-}
-
-function onPointerMove(event) {
-  if (!swipeState.active) return;
-
-  swipeState.deltaX = event.clientX - swipeState.startX;
-  applyCardDragStyle(swipeState.deltaX);
-}
-
-function onPointerEnd(event) {
-  if (!swipeState.active || !profileCard) return;
-
-  swipeState.active = false;
-  profileCard.releasePointerCapture(event.pointerId);
-
-  const deltaX = swipeState.deltaX;
-  swipeState.deltaX = 0;
-
-  if (Math.abs(deltaX) >= SWIPE_THRESHOLD) {
-    handleSwipeAction(deltaX > 0 ? "right" : "left");
-    return;
-  }
-
-  profileCard.classList.remove("no-transition");
-  resetCardDragStyle(true);
-}
-
-function createPersonListItems(listElement, items, formatter) {
-  if (!listElement) return;
-
-  listElement.innerHTML = "";
-
-  if (items.length === 0) {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = "まだありません";
-    listElement.appendChild(li);
-    return;
-  }
-
-  items.forEach((item) => {
-    const li = document.createElement("li");
-    li.className = "person-list-item";
-    const hashtags = (Array.isArray(item.hashtags) ? item.hashtags : []).slice(0, 2);
-
-    li.innerHTML = `
-      <img class="person-avatar" src="${escapeHtml(item.photo)}" alt="${escapeHtml(item.name)}のアイコン" />
-      <div class="person-content">
-        <p class="person-name">${escapeHtml(item.name)}</p>
-        <p class="person-message">${escapeHtml(formatter(item))}</p>
-        <p class="person-tags">${hashtags.map((tag) => escapeHtml(tag)).join(" ")}</p>
-      </div>
-    `;
-
-    listElement.appendChild(li);
-  });
-}
-
-function renderInbox() {
-  createPersonListItems(
-    inboxList,
-    getReceivedStudents(),
-    (student) => `${student.nickname}さんから興味が届いています`
-  );
-}
-
-function renderChatCandidates() {
-  if (!chatCandidatesList) return;
-
-  const candidates = getChatCandidates();
-
-  if (!selectedChatStudentId && candidates[0]) {
-    selectedChatStudentId = candidates[0].id;
-  }
-
-  if (
-    selectedChatStudentId &&
-    !candidates.some((student) => student.id === selectedChatStudentId)
-  ) {
-    selectedChatStudentId = candidates[0]?.id ?? null;
-  }
-
-  chatCandidatesList.innerHTML = "";
-
-  if (candidates.length === 0) {
-    const li = document.createElement("li");
-    li.className = "empty";
-    li.textContent = "まだお話し候補はいません";
-    chatCandidatesList.appendChild(li);
-    return;
-  }
-
-  candidates.forEach((student) => {
-    const li = document.createElement("li");
-    const isConnected =
-      sentHeartIds.has(student.id) ||
-      getReceivedStudents().some((s) => s.id === student.id);
-
-    li.className = `person-list-item candidate-item ${
-      selectedChatStudentId === student.id ? "selected" : ""
-    }`;
-
-    li.innerHTML = `
-      <img class="person-avatar" src="${escapeHtml(student.photo)}" alt="${escapeHtml(student.name)}のアイコン" />
-      <div class="person-content">
-        <p class="person-name">${escapeHtml(student.name)}</p>
-        <p class="person-message">${escapeHtml(student.nickname)} / ${escapeHtml(student.grade)} / ${
-          isConnected ? "ハートでつながり中" : "プロフィールから相談OK"
-        }</p>
-      </div>
-    `;
-
-    li.addEventListener("click", () => {
-      selectedChatStudentId = student.id;
-      renderChatScreen();
-    });
-
-    chatCandidatesList.appendChild(li);
-  });
-}
-
-function renderAvailabilityList(selected) {
-  if (!availabilityList) return;
-
-  availabilityList.innerHTML = "";
-
-  if (!selected) {
-    availabilityList.innerHTML = '<li class="empty">先輩を選ぶと空き時間が表示されます</li>';
-    return;
-  }
-
-  const slots = Array.isArray(selected.availableSlots) ? selected.availableSlots : [];
-
-  if (slots.length === 0) {
-    availabilityList.innerHTML = '<li class="empty">登録されている空き時間はありません</li>';
-    return;
-  }
-
-  slots.forEach((slot) => {
-    const li = document.createElement("li");
-    li.className = "person-list-item";
-    li.innerHTML = `<div class="person-content"><p class="person-message">${escapeHtml(slot)}</p></div>`;
-    availabilityList.appendChild(li);
-  });
-}
-
-function renderScheduleList() {
-  if (!chatTargetTitle || !chatPlanForm || !chatScheduleList) return;
-
-  const selected = students.find((student) => student.id === selectedChatStudentId);
-
-  if (!selected) {
-    chatTargetTitle.textContent = "先輩を選んで予定を決めよう";
-    renderAvailabilityList(null);
-    chatPlanForm.style.display = "none";
-    chatScheduleList.innerHTML = '<li class="empty">候補を選ぶと予定を登録できます</li>';
-    return;
-  }
-
-  chatTargetTitle.textContent = `${selected.name}さんとお話し予定を決める`;
-  renderAvailabilityList(selected);
-  chatPlanForm.style.display = "grid";
-
-  const plans = chatPlansByStudentId.get(selected.id) ?? [];
-  chatScheduleList.innerHTML = "";
-
-  if (plans.length === 0) {
-    chatScheduleList.innerHTML = '<li class="empty">まだ予定はありません</li>';
-    return;
-  }
-
-  plans.forEach((plan) => {
-    const li = document.createElement("li");
-    li.className = "person-list-item schedule-item";
-
-    li.innerHTML = `
-      <div class="person-content">
-        <p class="person-name">${escapeHtml(formatDateTime(plan.dateTime))}</p>
-        <p class="person-message">場所：${escapeHtml(plan.place)}</p>
-        <p class="person-tags">メモ：${escapeHtml(plan.note || "（なし）")}</p>
-        <p class="plan-status">状態：${escapeHtml(getPlanStatusLabel(plan.status))}</p>
-      </div>
-      <div class="plan-actions">
-        <button class="btn ghost mini-btn" type="button" data-action="accept">OK</button>
-        <button class="btn ghost mini-btn" type="button" data-action="reject">別日提案</button>
-      </div>
-    `;
-
-    li.querySelector('[data-action="accept"]')?.addEventListener("click", () => {
-      plan.status = "accepted";
-      renderScheduleList();
-      showToast("先輩が予定をOKしました");
-    });
-
-    li.querySelector('[data-action="reject"]')?.addEventListener("click", () => {
-      plan.status = "rejected";
-      renderScheduleList();
-      showToast("先輩から再調整リクエストが届きました");
-    });
-
-    chatScheduleList.appendChild(li);
-  });
-}
-
-function renderChatScreen() {
-  renderChatCandidates();
-  renderScheduleList();
-}
-
-function handleChatPlanSubmit(event) {
-  event.preventDefault();
-
-  const selected = students.find((student) => student.id === selectedChatStudentId);
-
-  if (!selected) {
-    showToast("先に先輩を選んでください");
-    return;
-  }
-
-  const plan = {
-    id: `${selected.id}-${Date.now()}`,
-    dateTime: chatDateInput?.value || "",
-    place: chatPlaceInput?.value.trim() || "",
-    note: chatNoteInput?.value.trim() || "",
-    status: "proposed"
-  };
-
-  if (!plan.dateTime || !plan.place) {
-    showToast("日時と場所は必須です");
-    return;
-  }
-
-  const plans = chatPlansByStudentId.get(selected.id) ?? [];
-  plans.push(plan);
-  plans.sort((a, b) => a.dateTime.localeCompare(b.dateTime));
-  chatPlansByStudentId.set(selected.id, plans);
-
-  chatPlanForm?.reset();
-  renderScheduleList();
-  showToast(`${selected.name}さんに確認依頼を送りました`);
-}
-
-function renderHeartLists() {
-  const sentStudents = students.filter((student) => sentHeartIds.has(student.id));
-
-  createPersonListItems(
-    sentHeartsList,
-    sentStudents,
-    (student) => `${student.nickname}さんにハートを送りました`
-  );
-
-  createPersonListItems(
-    receivedHeartsList,
-    getReceivedStudents(),
-    (student) => `${student.nickname}さんがあなたに興味を持っています`
-  );
-
-  renderInbox();
-}
-
-async function refreshReceivedHearts() {
-  try {
-    const response = await fetch(`./data/students.json?ts=${Date.now()}`);
-    const data = await response.json();
-    const loadedStudents = Array.isArray(data.students) ? data.students : [];
-
-    const receivedById = new Set(
-      loadedStudents
-        .filter(
-          (student) =>
-            Array.isArray(student.receivedFrom) &&
-            currentUser &&
-            student.receivedFrom.includes(currentUser.id)
-        )
-        .map((student) => student.id)
-    );
-
-    students = students.map((student) => {
-      const receivedFrom = Array.isArray(student.receivedFrom) ? student.receivedFrom : [];
-
-      if (currentUser && receivedById.has(student.id) && !receivedFrom.includes(currentUser.id)) {
-        return {
-          ...student,
-          receivedFrom: [...receivedFrom, currentUser.id]
-        };
-      }
-
-      return student;
-    });
-
-    renderHeartLists();
-    renderChatScreen();
-    updateNotificationState({ showToastOnIncrease: true });
-  } catch {
-    // 試作なので、読み込み失敗時は無視する
-  }
-}
-
-function startReceivePolling() {
-  window.setInterval(refreshReceivedHearts, RECEIVE_POLLING_MS);
-}
-
-async function init() {
-  const response = await fetch("./data/students.json");
-  const data = await response.json();
-
-  students = Array.isArray(data.students) ? data.students : [];
-  currentUser = data.currentUser || null;
-
-  renderCard();
-  renderHeartLists();
-  renderChatScreen();
-  updateNotificationState({ showToastOnIncrease: true });
-  startReceivePolling();
-}
-
-startBtn?.addEventListener("click", () => showScreen("card"));
-
-notificationsBtn?.addEventListener("click", () => {
-  renderHeartLists();
-  renderInbox();
-  showScreen("notifications");
-  markReceivedAsRead();
-});
-
-showHeartsBtn?.addEventListener("click", () => {
-  renderHeartLists();
-  showScreen("hearts");
-  markReceivedAsRead();
-});
-
-showChatBtn?.addEventListener("click", () => {
-  renderChatScreen();
-  showScreen("chat");
-});
-
-backToCardsBtn?.addEventListener("click", () => showScreen("card"));
-backFromNotificationsBtn?.addEventListener("click", () => showScreen("card"));
-backFromChatBtn?.addEventListener("click", () => showScreen("card"));
-heartBtn?.addEventListener("click", handleHeart);
-skipBtn?.addEventListener("click", handleSkip);
-chatPlanForm?.addEventListener("submit", handleChatPlanSubmit);
-
-profileCard?.addEventListener("pointerdown", onPointerDown);
-profileCard?.addEventListener("pointermove", onPointerMove);
-profileCard?.addEventListener("pointerup", onPointerEnd);
-profileCard?.addEventListener("pointercancel", onPointerEnd);
-
-init().catch((error) => {
-  if (!profileCard) return;
-
-  profileCard.innerHTML = `
-    <div class="card-body">
-      <h3>データ読み込みエラー</h3>
-      <p class="bio">${escapeHtml(error.message)}</p>
-    </div>
-  `;
-});
+function icon(name){return `<svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name]||''}</svg>`}
+function avatar(s){if(!s)return '';const path=typeof s.photo==='string'&&/^assets\/profiles\/(?!.*\.\.)[a-zA-Z0-9_/-]+\.(?:png|jpe?g|webp|avif)$/i.test(s.photo)?s.photo:'';return `<span class="avatar" aria-hidden="true">${icon('user-round')}${path?`<img class="avatar-image" src="${esc(path)}" alt="" loading="lazy">`:''}</span>`}
+function imageFallback(event){if(event.target?.classList?.contains('avatar-image'))event.target.hidden=true}
+app.addEventListener('error',imageFallback,true);document.querySelector('#effects')?.addEventListener?.('error',imageFallback,true);
+function label(s){return `<div><h3>${esc(s.name)} <span class="muted">${esc(s.grade)}年</span></h3><div class="muted">${esc(s.nickname)}</div></div>`}
+function nav(){return `<nav class="bottom" aria-label="メインナビゲーション">${[['discover','みつける','compass'],['plans','予定','calendar-days'],['mypage','マイページ','user-round']].map(([id,name,symbol])=>`<button type="button" data-go="${id}" class="${screen===id?'active':''}" ${screen===id?'aria-current="page"':''}>${icon(symbol)}<span>${name}</span></button>`).join('')}</nav>`}
+function header(title,back=false,more=false){return `<header class="header">${back?'<button class="btn" data-back>戻る</button>':''}<h1>${esc(title)}</h1>${state.current?`${more?`<div class="profile-menu-wrap"><button type="button" class="btn menu-toggle" data-menu aria-label="その他の操作" aria-expanded="${profileMenuOpen}">${icon('ellipsis')}</button>${profileMenuOpen?`<div class="profile-menu"><button type="button" data-block>ブロック</button><button type="button" data-report>通報する</button></div>`:''}</div>`:''}<button class="btn notification-button" data-notifications aria-label="お知らせ 未読${unread()}件">${icon('bell')}<span class="notification-count">${unread()||''}</span></button>`:'<span class="badge">架空の体験モード</span>'}</header>${storageWarning?`<p class="notice" role="alert">${esc(storageWarning)}</p>`:''}`}
+function personButton(s){return `<button class="panel tile person-tile" data-person="${esc(s.id)}"><div class="tile-head">${avatar(s)}<div class="tile-meta"><strong class="tile-name">${esc(s.name)}</strong><span class="muted">${esc(s.grade)}年・${esc(s.nickname)}</span></div></div><div class="tile-tags">${s.tags.slice(0,2).map(t=>`#${esc(t)}`).join(' ')}</div></button>`}
+// Lucide chevron-left and chevron-right, ISC license (https://lucide.dev/license).
+function pager(count,size){const max=Math.max(1,Math.ceil(count/size));page=Math.max(0,Math.min(page,max-1));const icon=d=>`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d==='left'?'m15 18-6-6 6-6':'m9 18 6-6-6-6'}"/></svg>`;return `<div class="pager"><button type="button" data-page="-1" aria-label="前のページ" ${page===0?'disabled':''}>${icon('left')}</button><span aria-live="polite">${page+1} / ${max}</span><button type="button" data-page="1" aria-label="次のページ" ${page>=max-1?'disabled':''}>${icon('right')}</button></div>`}
+const listSize=()=>window.innerHeight<740?4:6;
+function discover(){let content='';if(tab==='card'){const s=person(cardOrder[cardIndex]);content=s?`<article class="card" id="swipe-card"><div class="person">${avatar(s)}${label(s)}</div><p class="card-stance">${esc(s.stance)}</p><p class="card-intro">${esc(s.intro)}</p><div class="card-tags">${s.tags.map(t=>`<span>#${esc(t)}</span>`).join('')}</div><p class="muted card-recent">最近：${esc(s.recent)}</p><button class="btn detail-link" data-person="${esc(s.id)}">プロフィールをもっと見る ${icon('chevron-right')}</button></article><div class="actions"><button class="btn" data-skip>また今度</button><button class="btn primary" data-card-heart>興味あり ${icon('heart')}</button></div>`:`<div class="panel empty">カードをすべて見ました。<br>一覧からもう一度見ることができます。<div class="actions"><button class="btn" data-restart>最初から見る</button></div></div>`}
+if(tab==='list'){const all=visible();const tags=[...new Set(all.flatMap(s=>s.tags))].sort();const filtered=all.filter(s=>(!search||[s.name,s.nickname,...s.tags].some(v=>v.toLowerCase().includes(search.toLowerCase())))&&(!grade||String(s.grade)===grade)&&(!tag||s.tags.includes(tag)));const size=listSize();page=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));content=`<label class="field"><span class="field-label">${icon('search')} 名前・趣味を検索</span><input id="search" value="${esc(search)}" placeholder="名前、ニックネーム、趣味"></label><div class="row filters"><label class="field"><span>学年</span><select id="grade"><option value="">すべて</option>${[1,2,3,4,5].map(n=>`<option value="${n}" ${grade===String(n)?'selected':''}>${n}年</option>`).join('')}</select></label><label class="field"><span>趣味</span><select id="tag"><option value="">すべて</option>${tags.map(t=>`<option ${tag===t?'selected':''}>${esc(t)}</option>`).join('')}</select></label><button type="button" class="btn clear-filters" data-clear ${!search&&!grade&&!tag?'disabled':''}>条件をクリア</button></div>${filtered.length?`<div class="grid">${filtered.slice(page*size,page*size+size).map(personButton).join('')}</div>${pager(filtered.length,size)}`:'<p class="empty">条件に合う人物はいません。</p>'}`}
+if(tab==='hearts'){const people=visible();const groups={sent:people.filter(s=>heart(state.current,s.id)),received:people.filter(s=>heart(s.id,state.current)),mutual:people.filter(s=>heart(state.current,s.id)&&heart(s.id,state.current))};const items=groups[historyTab];const size=4;page=Math.min(page,Math.max(0,Math.ceil(items.length/size)-1));const empty={sent:'送ったハートはまだありません。カードやプロフィールから興味を伝えられます。',received:'届いたハートはまだありません。別の人物から送ると、ここに表示されます。',mutual:'相互のハートはまだありません。お互いにハートを送ると、ここに表示されます。'};content=`<div class="tabs" aria-label="ハート履歴">${[['sent','送信済み'],['received','受信'],['mutual','相互']].map(([id,n])=>`<button data-history="${id}" class="${historyTab===id?'active':''}" aria-pressed="${historyTab===id}">${n} <span class="tab-count">${groups[id].length}人</span></button>`).join('')}</div>${items.length?`<div class="grid">${items.slice(page*size,page*size+size).map(personButton).join('')}</div>${pager(items.length,size)}`:`<p class="empty">${empty[historyTab]}</p>`}`}
+return `${header('みつける')}<div class="tabs" aria-label="みつける">${[['card','カード'],['list','一覧'],['hearts','ハート履歴']].map(([id,n])=>`<button data-tab="${id}" class="${tab===id?'active':''}">${n}</button>`).join('')}</div>${content}${nav()}`}
+function requestReason(id){const target=person(id);if(!target||id===state.current)return '相手を選択してください。';if(blocked(state.current,id))return 'ブロック関係のため申請できません。';if(!heart(state.current,id))return '先に自分からハートを送ってください。';if(target.stance===stances[3]||settings(id).acceptPlans===false)return '相手は現在、新しい予定を受け付けていません。';if(plans().some(p=>pairPlan(p,id,state.current)&&['pending','revised'].includes(p.status)))return 'この相手への未回答の申請があります。';return ''}
+function detail(){const s=person(selected);if(!s||blocked(state.current,selected))return `${header('プロフィール',true)}<p class="empty">プロフィールを表示できません。</p>`;const sent=heart(state.current,s.id),reason=requestReason(s.id);return `${header('プロフィール',true)}<div class="panel"><div class="person profile-person">${avatar(s)}${label(s)}<div class="profile-menu-wrap"><button type="button" class="btn menu-toggle" data-menu aria-label="その他の操作" aria-expanded="${profileMenuOpen}">${icon('ellipsis')}</button>${profileMenuOpen?`<div class="profile-menu"><button type="button" data-block>ブロック</button><button type="button" data-report>通報する</button></div>`:''}</div></div><p class="pill">${esc(s.stance)}</p><div class="tabs profile-tabs" aria-label="プロフィールの表示切替">${[['basic','基本情報'],['activity','趣味・活動']].map(([v,n])=>`<button data-detail-tab="${v}" class="${detailTab===v?'active':''}" aria-pressed="${detailTab===v}">${n}</button>`).join('')}</div>${detailTab==='basic'?`<p class="section-title">自己紹介</p><p>${esc(s.intro)}</p><p class="section-title">話してみたい話題</p><p>${esc(s.topics)}</p>`:`<p class="section-title">趣味・興味</p><p>${s.tags.map(t=>`<span class="pill">#${esc(t)}</span>`).join('')}</p><p class="section-title">最近ハマっていること</p><p>${esc(s.recent)}</p><p class="section-title">所属部活・プロジェクト</p><p>${esc(s.activities)}</p>`}<p class="muted">意思表示は交流への同意を保証するものではありません。</p>${sent?`<p class="heart-sent">${icon('heart')} ハート送信済み</p><div class="actions"><button class="btn primary" data-request ${reason?'disabled':''}>予定を立てる</button></div><button class="text-button" data-toggle-heart>ハートを取り消す</button>`:`<div class="actions"><button class="btn primary" data-toggle-heart>興味あり ${icon('heart')}</button></div><div class="actions"><button class="btn" data-request disabled>予定を立てる</button></div>`}${reason?`<p class="muted request-reason">${esc(reason)}</p>`:''}</div>`}
+function mypage(){const s=user();return `${header('マイページ')}<div class="panel"><div class="person">${avatar(s)}${label(s)}</div><p>${esc(s.intro)}</p><p>${s.tags.map(t=>`<span class="pill">#${esc(t)}</span>`).join('')}</p><div class="actions"><button class="btn primary" data-go="edit">プロフィール編集</button><button class="btn" data-go="select">人物を切り替える</button></div><div class="actions"><button class="btn" data-go="settings">${icon('settings')} 設定</button></div></div>${nav()}`}
+function edit(){const s=user();const field=(key,name,value)=>`<label class="field"><span>${name}</span><input name="${key}" value="${esc(value)}" maxlength="${key==='avatar'?8:100}" required></label>`;return `${header('プロフィール編集',true)}<form id="edit-form" class="panel edit-pages"><div data-edit-page="0">${field('name','氏名',s.name)}${field('nickname','ニックネーム',s.nickname)}<p class="muted">プロフィール写真は体験データに設定されています。</p><label class="field">学年<select name="grade">${[1,2,3,4,5].map(n=>`<option value="${n}" ${s.grade===n?'selected':''}>${n}年</option>`).join('')}</select></label></div><div data-edit-page="1" hidden>${field('intro','自己紹介',s.intro)}${field('tags','趣味・興味（読点またはカンマ区切り）',s.tags.join('、'))}${field('recent','最近ハマっていること',s.recent)}</div><div data-edit-page="2" hidden>${field('topics','話してみたい話題',s.topics)}${field('activities','所属部活・プロジェクト',s.activities)}<label class="field">話しかけられることへの意思表示<select name="stance">${stances.map(v=>`<option ${s.stance===v?'selected':''}>${esc(v)}</option>`).join('')}</select></label><p class="muted">実在する人物の情報や詳細な予定は入力しないでください。</p><button class="btn primary" type="submit">保存する</button></div><div class="pager"><button type="button" data-edit-step="-1" aria-label="前のページ" disabled><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><span id="edit-page-number">1 / 3</span><button type="button" data-edit-step="1" aria-label="次のページ"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div></form>`}
+function settingsPage(){const tabs=`<div class="tabs"><button data-settings-tab="theme" class="${settingsTab==='theme'?'active':''}">テーマ</button><button data-settings-tab="safety" class="${settingsTab==='safety'?'active':''}">安全・データ</button></div>`;const content=settingsTab==='theme'?`<div class="panel"><h2>テーマカラー</h2><p class="muted">この人物の画面に保存されます。</p><div class="grid">${Object.entries(themes).map(([name,colors])=>`<button class="btn" data-theme="${esc(name)}" style="border-left:12px solid ${colors[0]};background:${colors[1]}" >${esc(name)}${settings(state.current).theme===name?' ✓':''}</button>`).join('')}</div><div class="actions"><button class="btn" data-theme="ペリウィンクル">初期色に戻す</button></div></div>`:`<div class="panel"><button class="btn" data-accept-setting>新規申請の受付：${settings(state.current).acceptPlans===false?'停止中':'受付中'}</button><p class="muted">「今はそっとしておいてね。」の場合も新規申請は受け付けません。</p><h3>ブロック管理</h3>${state.blocks.filter(x=>x.from===state.current).map(x=>`<p>${esc(person(x.to)?.name||'不明')} <button class="btn" data-unblock="${esc(x.to)}">解除</button></p>`).join('')||'<p class="muted">ブロック中の人物はいません。</p>'}<button class="btn danger" data-reset>体験データを初期化</button><p class="muted">全人物の編集内容、ハート、予定、通知が消えます。</p></div>`;return `${header('設定',true)}${tabs}${content}`}
+function render(){if(document.body)document.body.dataset.screen=screen;if(state.current)applyTheme();if(screen==='title')app.innerHTML=`<div class="title-screen"><span class="badge">架空学生の体験モード</span><h1>HanaSeed</h1><p>話しかけられない自分の、<br>一歩先の未来。</p><p class="muted">学年をこえた、挨拶や会話のきっかけに。</p><button class="btn primary" data-go="select">はじめる</button></div>`;else if(screen==='select'){const size=6;page=Math.min(page,Math.max(0,Math.ceil(state.students.length/size)-1));app.innerHTML=`${header('人物を選ぶ',!!state.current)}<p class="notice select-notice">架空の学生を選んで体験しよう！</p><div class="select-grid">${state.students.slice(page*size,page*size+size).map(s=>`<button class="panel select-tile" data-select="${esc(s.id)}">${avatar(s)}<strong>${esc(s.name)}</strong><span class="muted">${esc(s.grade)}年</span></button>`).join('')}</div>${pager(state.students.length,size)}<p class="select-footer muted">体験データはこのブラウザ内に保存されます。</p>`}else if(screen==='discover')app.innerHTML=discover();else if(screen==='detail')app.innerHTML=detail();else if(screen==='mypage')app.innerHTML=mypage();else if(screen==='edit')app.innerHTML=edit();else if(screen==='settings')app.innerHTML=settingsPage();else if(screen==='plans')app.innerHTML=planList();else if(screen==='plan-detail')app.innerHTML=planDetail();else if(screen==='plan-form')app.innerHTML=planForm();else if(screen==='notifications')app.innerHTML=notificationsPage();else app.innerHTML=`${header('お話し予定')}<div class="panel empty">予定機能は次の段階で実装します。</div>${nav()}`;}
+function toggleHeart(id){if(!person(id)||id===state.current||blocked(state.current,id))return;const was=heart(state.current,id);if(was)state.hearts=state.hearts.filter(h=>!(h.from===state.current&&h.to===id));else {showEffect('send');state.hearts.push({from:state.current,to:id});notify(id,'heart',state.current,`${user().name}さんから興味が届きました`,`heart:${state.current}:${id}:${uid()}`);if(heart(id,state.current)){notify(id,'mutual',state.current,`${user().name}さんと相互になりました`,`mutual:${state.current}:${id}:${uid()}`);notify(state.current,'mutual',id,`${person(id).name}さんと相互になりました`,`mutual:${id}:${state.current}:${uid()}`);showEffect('mutual',user(),person(id),true);notes().filter(n=>n.to===state.current&&n.type==='mutual'&&n.related===id&&!n.effectShown).forEach(n=>n.effectShown=true)}}save();toast(was?'ハートを取り消しました':heart(id,state.current)?'お互いに興味を持っています':'興味を送りました');}
+app.addEventListener('click',e=>{const b=e.target.closest('button');if(!b){if(profileMenuOpen){profileMenuOpen=false;render()}return}if(b.hasAttribute('data-menu')){profileMenuOpen=!profileMenuOpen;render();return}if(profileMenuOpen&&!b.hasAttribute('data-block')&&!b.hasAttribute('data-report'))profileMenuOpen=false;if(b.dataset.settingsTab){settingsTab=b.dataset.settingsTab;render();return}if(b.dataset.editStep){const form=b.closest('form');const pages=[...form.querySelectorAll('[data-edit-page]')];const current=pages.findIndex(x=>!x.hidden);if(Number(b.dataset.editStep)>0){const invalid=[...pages[current].querySelectorAll('input[required]')].find(x=>!x.value.trim());if(invalid){invalid.focus();toast('空欄を入力してください');return}}const next=Math.max(0,Math.min(2,current+Number(b.dataset.editStep)));pages.forEach((x,i)=>x.hidden=i!==next);form.querySelector('#edit-page-number').textContent=`${next+1} / 3`;form.querySelector('[data-edit-step="-1"]').disabled=next===0;form.querySelector('[data-edit-step="1"]').disabled=next===2;return}if(phase2Click(b))return;if(b.dataset.go){screen=b.dataset.go;if(screen==='plans'){planTab='calendar';futurePage=0;pastPage=0;calendarDay=''}if(screen==='select'){returnScreen='mypage';page=0}render();return}if(b.hasAttribute('data-back')){screen=screen==='select'?returnScreen:screen==='detail'?returnScreen:screen==='plan-detail'?'plans':screen==='plan-form'?(planMode==='new'?'detail':'plan-detail'):screen==='notifications'?'discover':screen==='edit'||screen==='settings'?'mypage':'discover';render();return}if(b.hasAttribute('data-clear')){search='';grade='';tag='';page=0;render();return}if(b.dataset.select){state.current=b.dataset.select;refreshPlans();save();resetCards();tab='card';screen='discover';render();playPendingEffects();return}if(b.dataset.tab){tab=b.dataset.tab;page=0;render();return}if(b.dataset.history){historyTab=b.dataset.history;page=0;render();return}if(b.dataset.person){selected=b.dataset.person;returnScreen=screen;detailTab='basic';screen='detail';render();return}if(b.dataset.detailTab){detailTab=b.dataset.detailTab;render();return}if(b.dataset.page){page+=Number(b.dataset.page);render();return}if(b.hasAttribute('data-skip')){cardIndex++;render();return}if(b.hasAttribute('data-card-heart')){const s=person(cardOrder[cardIndex]);if(s&&!heart(state.current,s.id))toggleHeart(s.id);cardIndex++;render();return}if(b.hasAttribute('data-toggle-heart')){toggleHeart(selected);render();return}if(b.hasAttribute('data-restart')){resetCards();render();return}if(b.dataset.theme){settings(state.current).theme=b.dataset.theme;save();render();return}if(b.hasAttribute('data-reset')&&confirm('全員の体験データを初期化します。よろしいですか？')){localStorage.removeItem(KEY);location.reload()}});
+app.addEventListener('keydown',e=>{if(e.key==='Escape'&&profileMenuOpen){profileMenuOpen=false;render();document.querySelector('[data-menu]')?.focus()}});
+app.addEventListener('change',e=>{if(e.target.closest?.('#plan-form'))updatePlanPreview(e.target.closest('#plan-form'));if(e.target.id==='grade'){grade=e.target.value;page=0;render()}if(e.target.id==='tag'){tag=e.target.value;page=0;render()}});
+app.addEventListener('input',e=>{if(e.target.id==='search'){const pos=e.target.selectionStart;search=e.target.value;page=0;render();const field=document.querySelector('#search');field.focus();field.setSelectionRange(pos,pos)}});
+app.addEventListener('submit',e=>{if(phase2Submit(e))return;if(e.target.id!=='edit-form')return;e.preventDefault();const f=new FormData(e.target),s=user();for(const key of ['name','nickname','intro','recent','topics','activities']){const value=String(f.get(key)).trim();if(!value){toast('空欄を入力してください');return}s[key]=value}s.tags=String(f.get('tags')).split(/[、,，]/).map(x=>x.trim().replace(/^#/,'')).filter(Boolean);if(!s.tags.length){toast('趣味を入力してください');return}s.grade=Number(f.get('grade'));s.stance=f.get('stance');save();resetCards();screen='mypage';render();toast('プロフィールを保存しました')});
+let pointer=null;app.addEventListener('pointerdown',e=>{if(e.target.closest('#swipe-card')&&!e.target.closest('button'))pointer={x:e.clientX,y:e.clientY}});app.addEventListener('pointerup',e=>{if(!pointer)return;const dx=e.clientX-pointer.x,dy=e.clientY-pointer.y;pointer=null;if(Math.abs(dx)>100&&Math.abs(dx)>Math.abs(dy)){const s=person(cardOrder[cardIndex]);if(dx>0&&s&&!heart(state.current,s.id))toggleHeart(s.id);cardIndex++;render()}});
+// Phase 2: all interactions are a local, fictional simulation.
+let settingsTab='theme', selectedPlan=null, planTarget=null, planMode='new', planTab='calendar', futurePage=0, pastPage=0, calendarMonth=localMonth(new Date()), calendarDay='';
+function localMonth(date){return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`}
+const places=['食堂','HOME共用スペース','OFFICE共用スペース'];
+const uid=()=>globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const notes=()=>state.notifications ||= [];
+const plans=()=>state.plans ||= [];
+function notify(to,type,related,message,key){if(notes().some(n=>n.key===key))return;notes().push({id:uid(),to,type,related,message,key,read:false,at:new Date().toISOString()})}
+function unread(){return notes().filter(n=>n.to===state.current&&!n.read).length}
+function updateBell(){const button=document.querySelector('.notification-button');if(!button)return;button.setAttribute('aria-label',`お知らせ 未読${unread()}件`);button.innerHTML=`${icon('bell')}<span class="notification-count">${unread()||''}</span>`}
+function showEffect(type,a,b,withFlight=false){const el=document.querySelector('#effects');if(!el)return;clearTimeout(effectTimer);el.innerHTML=type==='mutual'?`${withFlight?`<div class="flying-heart mutual-flight">${icon('heart')}</div>`:''}<div class="mutual-effect"><span class="effect-avatar left">${avatar(a)}</span><span class="effect-heart">${icon('heart')}</span><span class="effect-avatar right">${avatar(b)}</span></div>`:`<div class="flying-heart">${icon('heart')}</div>`;effectTimer=setTimeout(()=>{el.innerHTML=''},1500)}
+function playPendingEffects(){if(!state.current)return;const pending=notes().filter(n=>n.to===state.current&&!n.effectShown&&['heart','mutual'].includes(n.type));if(!pending.length)return;const bell=document.querySelector('.notification-button');if(bell){bell.classList.remove('bell-motion');void bell.offsetWidth;bell.classList.add('bell-motion')}const mutual=pending.find(n=>n.type==='mutual'&&person(n.related)&&!blocked(state.current,n.related));if(mutual)showEffect('mutual',user(),person(mutual.related));pending.forEach(n=>n.effectShown=true);save()}
+
+function pairPlan(p,a,b){return p.people.includes(a)&&p.people.includes(b)}
+function canRequest(id){const target=person(id);return !!target&&id!==state.current&&heart(state.current,id)&&!blocked(state.current,id)&&target.stance!==stances[3]&&settings(id).acceptPlans!==false&&!plans().some(p=>pairPlan(p,id,state.current)&&['pending','revised'].includes(p.status))}
+const statuses={pending:'返答待ち',revised:'再調整中',accepted:'確定',declined:'辞退',cancelled:'キャンセル',finished:'終了'};
+function planOther(p){return person(p.people.find(id=>id!==state.current))}
+const durations=[15,30,45,60];
+function localStamp(date){return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}T${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`}
+function planDuration(p){return durations.includes(Number(p.duration))?Number(p.duration):30}
+function planEnd(p){const start=new Date(p.dateTime);return new Date(start.getTime()+planDuration(p)*60000)}
+function planRange(p){const start=new Date(p.dateTime),end=planEnd(p);if(!Number.isFinite(start.getTime()))return '';const same=start.toDateString()===end.toDateString();const clock=d=>`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;return `${clock(start)}〜${same?'':`${end.getMonth()+1}/${end.getDate()} `}${clock(end)}（${planDuration(p)}分間）`}
+function planText(p){const date=new Date(p.dateTime);return `${date.toLocaleDateString('ja-JP',{year:'numeric',month:'numeric',day:'numeric',weekday:'short'})} ${planRange(p)}　${p.place}`}
+function refreshPlans(){let changed=false;const now=Date.now();for(const p of plans()){const start=new Date(p.dateTime).getTime(),end=planEnd(p).getTime();if(p.status==='accepted'&&end<=now){p.status='finished';changed=true}else if(p.status==='accepted'&&start>now&&start-now<=1800000){for(const id of p.people){const key=`reminder:${p.id}:${p.dateTime}:${id}`;if(!notes().some(n=>n.key===key)){notify(id,'reminder',p.id,`まもなくお話し予定です：${planText(p)}`,key);changed=true}}}}if(changed)save()}
+let autoApprovalTimer;
+function scheduleAutoApprovals(){clearTimeout(autoApprovalTimer);const waiting=plans().filter(p=>p.status==='pending'&&Number.isFinite(p.autoApproveAt));if(!waiting.length)return;const due=Math.min(...waiting.map(p=>p.autoApproveAt));autoApprovalTimer=setTimeout(processAutoApprovals,Math.max(0,due-Date.now()))}
+function processAutoApprovals(){if(!recoveryMode&&!storageWarning){try{const stored=JSON.parse(localStorage.getItem(KEY)||'null');if(stored?.version===1&&Array.isArray(stored.plans))state=stored}catch{}}let changed=false,destinationPlan=null;for(const p of plans()){if(p.status!=='pending'||!Number.isFinite(p.autoApproveAt)||p.autoApproveAt>Date.now())continue;if(planEnd(p).getTime()<=Date.now()||blocked(...p.people)){p.autoApproveAt=null;changed=true;continue}p.status='accepted';p.autoApproved=true;p.autoApproveAt=null;notify(p.proposer,'accept',p.id,`予定が確定しました！（体験モードの自動承認）：${planText(p)}`,`auto-accept:${p.id}`);if(state.current===p.proposer)destinationPlan=p;changed=true}if(changed){save();if(destinationPlan){screen='plans';planTab='calendar';calendarMonth=destinationPlan.dateTime.slice(0,7);calendarDay=destinationPlan.dateTime.slice(0,10);const confirmed=plans().filter(p=>p.people.includes(state.current)&&p.status==='accepted'&&planEnd(p).getTime()>Date.now()).sort((a,b)=>a.dateTime.localeCompare(b.dateTime));futurePage=Math.max(0,confirmed.findIndex(p=>p.id===destinationPlan.id));render()}else if(['plans','plan-detail','notifications'].includes(screen))render();else updateBell();if(destinationPlan){toast('お話し予定が確定しました');const el=document.querySelector('#effects');if(el){el.innerHTML='<div class="auto-confirm-effect" aria-hidden="true">✓</div>';clearTimeout(effectTimer);effectTimer=setTimeout(()=>{el.innerHTML=''},1400)}}}scheduleAutoApprovals()}
+function planOnDate(p,date){const start=p.dateTime.slice(0,10),last=localStamp(new Date(planEnd(p).getTime()-1)).slice(0,10);return date>=start&&date<=last}
+function planRow(p){const date=new Date(p.dateTime).toLocaleDateString('ja-JP',{year:'numeric',month:'numeric',day:'numeric',weekday:'short'});return `<button class="panel plan-row schedule-row" data-plan="${esc(p.id)}"><span class="plan-person">${avatar(planOther(p))}<strong>${esc(planOther(p)?.name||'相手')}</strong></span><span class="schedule-line">${icon('calendar-days')}<span>${esc(date)}</span></span><span class="schedule-line">${icon('clock')}<span>${esc(planRange(p))}</span></span><span class="schedule-line">${icon('map-pin')}<span>${esc(p.place)}</span></span><span class="schedule-status ${p.status==='accepted'?'confirmed':''}">${esc(statuses[p.status])}</span></button>`}
+function scheduleTabs(){return `<div class="tabs" aria-label="予定の表示切替"><button data-plan-tab="calendar" class="${planTab==='calendar'?'active':''}" aria-pressed="${planTab==='calendar'}">カレンダー</button><button data-plan-tab="history" class="${planTab==='history'?'active':''}" aria-pressed="${planTab==='history'}">予定履歴</button></div>`}
+function schedulePager(section,count,index){if(count<=1)return '';const arrow=d=>`<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d==='left'?'m15 18-6-6 6-6':'m9 18 6-6-6-6'}"/></svg>`;const label=section==='past'?'過去の予定':'これからの予定';return `<div class="pager schedule-pager"><button data-schedule-section="${section}" data-delta="-1" aria-label="${label}の前のページ" ${index===0?'disabled':''}>${arrow('left')}</button><span>${index+1} / ${count}</span><button data-schedule-section="${section}" data-delta="1" aria-label="${label}の次のページ" ${index>=count-1?'disabled':''}>${arrow('right')}</button></div>`}
+function scheduleSection(title,items,section,empty){const current=section==='past'?pastPage:futurePage;const index=Math.max(0,Math.min(current,Math.max(items.length-1,0)));if(section==='past')pastPage=index;else futurePage=index;return `<section class="schedule-section"><h3>${title}</h3>${items.length?planRow(items[index])+schedulePager(section,items.length,index):`<p class="schedule-empty">${empty}</p>`}</section>`}
+function planList(){refreshPlans();const entries=plans().filter(p=>p.people.includes(state.current));const now=Date.now();const isUpcoming=p=>p.status==='accepted'?planEnd(p).getTime()>now:['pending','revised'].includes(p.status)&&new Date(p.dateTime).getTime()>now;const ascending=(a,b)=>a.dateTime.localeCompare(b.dateTime);const upcoming=entries.filter(isUpcoming).sort(ascending);const past=entries.filter(p=>!isUpcoming(p)).sort((a,b)=>ascending(b,a));const tabs=scheduleTabs();if(planTab==='calendar'){const first=new Date(`${calendarMonth}-01T12:00:00`),year=first.getFullYear(),month=first.getMonth(),count=new Date(year,month+1,0).getDate(),offset=first.getDay();let cells=Array(offset).fill('<span></span>');for(let d=1;d<=count;d++){const date=`${calendarMonth}-${String(d).padStart(2,'0')}`,mark=entries.some(p=>['accepted','pending','revised','finished'].includes(p.status)&&planOnDate(p,date)),holiday=holidayData.dates[date]||'';cells.push(`<button class="calendar-day ${holiday||(offset+d-1)%7===0?'sun':(offset+d-1)%7===6?'sat':''} ${calendarDay===date?'selected':''}" data-day="${date}" aria-label="${esc(date)}${holiday?' '+esc(holiday):''}${mark?' 予定あり':''}">${d}${mark?'<span class="calendar-marker" aria-hidden="true"></span>':''}</button>`)}const confirmed=upcoming.filter(p=>p.status==='accepted');return `${header('お話し予定')}${tabs}<div class="panel calendar"><div class="month-bar"><button class="btn" data-month="-1" aria-label="前の月"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><strong>${year}年${month+1}月</strong><button class="btn" data-month="1" aria-label="次の月"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></div><div class="calendar-grid weekdays"><span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span></div><div class="calendar-grid">${cells.join('')}</div><p class="muted calendar-caption">${holidayData.years.length?'祝日対応：2026〜2027年':'祝日データを読み込めませんでした'}${holidayData.years.includes(year)?(calendarDay&&holidayData.dates[calendarDay]?` ／ ${esc(holidayData.dates[calendarDay])}`:''):' ／ この年の祝日データはありません'}</p></div>${scheduleSection('これからの予定',confirmed,'future','これからのお話し予定はありません。')}${nav()}`};return `${header('お話し予定')}${tabs}${scheduleSection('これからの予定',upcoming,'future','これからのお話し予定はありません。')}${scheduleSection('過去の予定',past,'past','過去のお話し予定はありません。')}${nav()}`}
+function planDetail(){const p=plans().find(p=>p.id===selectedPlan&&p.people.includes(state.current));if(!p)return `${header('予定',true)}<p class="empty">予定が見つかりません。</p>`;const respond=['pending','revised'].includes(p.status)&&p.proposer!==state.current;return `${header('予定の詳細',true)}<div class="panel"><div class="person">${avatar(planOther(p))}<h2>${esc(planOther(p)?.name||'相手')}さんとの予定</h2></div><p>${esc(planText(p))}</p><p>状態：${esc(statuses[p.status])}${p.autoApproved?'（体験モードの自動承認）':''}</p>${p.autoApproveAt&&p.status==='pending'?'<p class="muted">体験モードでは約2秒後に自動承認されます。</p>':''}<p>メッセージ：${esc(p.note||'（なし）')}</p>${p.status==='finished'?'<p class="muted">終了は予定の終了時刻の経過を示し、実際に会ったことを保証しません。</p>':''}<div class="actions">${respond?'<button class="btn primary" data-response="accept">承認</button><button class="btn" data-response="revise">再提案</button><button class="btn" data-response="decline">辞退</button>':''}${['pending','revised','accepted'].includes(p.status)?'<button class="btn danger" data-response="cancel">キャンセル</button>':''}</div></div>`}
+function planForm(){const p=plans().find(p=>p.id===selectedPlan);const target=person(planTarget);if(!target)return `${header('予定申請',true)}<p>相手が見つかりません。</p>`;const next=new Date();next.setMinutes(0,0,0);if(next.getTime()<=Date.now())next.setHours(next.getHours()+1);const proposed=p?.dateTime&&/^\d{4}-\d{2}-\d{2}T\d{2}:00$/.test(p.dateTime)?p.dateTime:localStamp(next);const date=proposed.slice(0,10),hour=proposed.slice(11,16),duration=p?planDuration(p):30,today=localStamp(new Date()).slice(0,10),now=Date.now();return `${header(planMode==='new'?'予定を申請':'予定を再提案',true)}<form id="plan-form" class="panel plan-form"><div class="person">${avatar(target)}<p>${esc(target.name)}さんへの${planMode==='new'?'申請':'再提案'}</p></div><p class="muted form-note">体験モードでは申請を約2秒後に自動承認します。実際の予定や個人情報は入力しないでください。場所の利用可否は未確認です。</p><div class="row plan-date-time"><label class="field">日付<input type="date" name="date" min="${today}" required value="${esc(date)}"></label><label class="field">開始時刻<select name="time">${Array.from({length:24},(_,i)=>{const v=`${String(i).padStart(2,'0')}:00`;return `<option value="${v}" ${date===today&&new Date(`${date}T${v}`).getTime()<=now?'disabled':''} ${v===hour?'selected':''}>${v}</option>`}).join('')}</select></label></div><fieldset class="duration-field"><legend>お話しする時間</legend><div class="duration-options">${durations.map(d=>`<label><input type="radio" name="duration" value="${d}" ${d===duration?'checked':''}><span>${d}分</span></label>`).join('')}</div></fieldset><p class="time-preview" id="time-preview" aria-live="polite">${esc(planRange({dateTime:proposed,duration}))}</p><label class="field">場所<select name="place" required>${places.map(x=>`<option ${p?.place===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label><label class="field">メッセージ（任意）<input name="note" maxlength="180"></label><button class="btn primary" type="submit">内容を確認して送る</button></form>`}
+function updatePlanPreview(form){const dateField=form.querySelector('[name=date]'),timeField=form.querySelector('[name=time]');if(dateField&&timeField){const date=dateField.value,today=localStamp(new Date()).slice(0,10);for(const option of timeField.options)option.disabled=date===today&&new Date(`${date}T${option.value}`).getTime()<=Date.now();if(timeField.selectedOptions[0]?.disabled){const first=[...timeField.options].find(option=>!option.disabled);if(first)timeField.value=first.value;else if(date===today){const tomorrow=new Date();tomorrow.setDate(tomorrow.getDate()+1);dateField.value=localStamp(tomorrow).slice(0,10);for(const option of timeField.options)option.disabled=false;timeField.value='00:00'}}}const f=new FormData(form),date=String(f.get('date')||''),time=String(f.get('time')||''),duration=Number(f.get('duration'));const out=form.querySelector('#time-preview');if(out)out.textContent=date&&time&&durations.includes(duration)?planRange({dateTime:`${date}T${time}`,duration}):'日時を選んでください';}
+function notificationPerson(n){if(['heart','mutual'].includes(n.type))return blocked(state.current,n.related)?null:person(n.related);const p=plans().find(x=>x.id===n.related&&x.people.includes(state.current));const other=p?planOther(p):null;return other&&!blocked(state.current,other.id)?other:null}
+function notificationsPage(){const items=notes().map((n,index)=>({n,index})).filter(x=>x.n.to===state.current).sort((a,b)=>b.n.at.localeCompare(a.n.at)||b.index-a.index).map(x=>x.n);const size=4;page=Math.min(page,Math.max(0,Math.ceil(items.length/size)-1));return `${header('お知らせ',true)}${items.length?items.slice(page*size,page*size+size).map(n=>`<button class="panel plan-row notification-row ${n.read?'is-read':'is-unread'}" data-notification="${esc(n.id)}"><span class="notification-person">${avatar(notificationPerson(n))}<strong>${n.read?'既読　':'未読　'}${esc(n.message)}${n.type==='heart'&&(!heart(n.related,n.to)||blocked(n.related,n.to))?'（現在は受信履歴に表示されません）':''}</strong></span><span class="muted">${esc(new Date(n.at).toLocaleString('ja-JP'))}</span></button>`).join('')+pager(items.length,size):'<p class="empty">お知らせはありません。</p>'}`}
+function phase2Click(b){if(b.hasAttribute('data-notifications')){screen='notifications';page=0;render();return true}if(b.dataset.planTab){planTab=b.dataset.planTab;futurePage=0;pastPage=0;render();return true}if(b.dataset.scheduleSection){const delta=Number(b.dataset.delta);if(b.dataset.scheduleSection==='past')pastPage=Math.max(0,pastPage+delta);else futurePage=Math.max(0,futurePage+delta);render();return true}if(b.dataset.month){const [y,m]=calendarMonth.split('-').map(Number);const d=new Date(y,m-1+Number(b.dataset.month),1);calendarMonth=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;calendarDay='';page=0;render();return true}if(b.dataset.day){calendarDay=b.dataset.day;render();return true}if(b.dataset.plan){selectedPlan=b.dataset.plan;screen='plan-detail';render();return true}if(b.hasAttribute('data-request')){if(!canRequest(selected)){toast('申請条件を確認してください');return true}planMode='new';planTarget=selected;selectedPlan=null;screen='plan-form';render();return true}if(b.dataset.response){const p=plans().find(p=>p.id===selectedPlan&&p.people.includes(state.current));if(!p)return true;const action=b.dataset.response,recipient=p.people.find(id=>id!==state.current);if(action==='revise'){if(!['pending','revised'].includes(p.status)||p.proposer===state.current)return true;planMode='revise';planTarget=recipient;screen='plan-form';render();return true}if(!['accept','decline','cancel'].includes(action))return true;if(['accept','decline'].includes(action)&&(!['pending','revised'].includes(p.status)||p.proposer===state.current))return true;if(action==='accept'&&new Date(p.dateTime)<=new Date()){toast('過去の日時は承認できません。再提案してください');return true;}if(action==='cancel'&&!['pending','revised','accepted'].includes(p.status))return true;if(!confirm(action==='accept'?'この日時と場所で承認しますか？':action==='decline'?'この申請を辞退しますか？':'この予定をキャンセルしますか？'))return true;p.status={accept:'accepted',decline:'declined',cancel:'cancelled'}[action];if(action==='cancel')state.notifications=notes().filter(n=>!(n.type==='reminder'&&n.related===p.id&&!n.read));notify(recipient,action,p.id,`${user().name}さんが予定を${action==='accept'?'承認しました':action==='decline'?'辞退しました':'キャンセルしました'}：${planText(p)}`,`${action}:${p.id}:${uid()}`);save();render();return true}if(b.dataset.notification){const n=notes().find(n=>n.id===b.dataset.notification&&n.to===state.current);if(!n)return true;n.read=true;save();if(['heart','mutual'].includes(n.type)&&person(n.related)&&!blocked(state.current,n.related)){selected=n.related;returnScreen='notifications';detailTab='basic';screen='detail'}else if(plans().some(p=>p.id===n.related&&p.people.includes(state.current))){selectedPlan=n.related;screen='plan-detail'}else{render();return true}render();return true}if(b.hasAttribute('data-block')){profileMenuOpen=false;const target=person(selected);if(!target)return true;if(!confirm(`${target.name}さんをブロックしますか？未確定の申請と将来の確定予定はキャンセルされます。`)){render();return true;}state.blocks.push({from:state.current,to:selected});for(const p of plans().filter(p=>pairPlan(p,state.current,selected)&&(['pending','revised'].includes(p.status)||(p.status==='accepted'&&new Date(p.dateTime)>new Date())))){p.status='cancelled';state.notifications=notes().filter(n=>!(n.type==='reminder'&&n.related===p.id&&!n.read));notify(selected,'cancel',p.id,`予定がキャンセルされました：${planText(p)}`,`blockcancel:${p.id}`)}save();resetCards();screen='discover';render();toast('ブロックしました');return true}if(b.hasAttribute('data-report')){profileMenuOpen=false;confirm('これは体験用の疑似通報で、実際の管理者には送信されません。内容を確認しましたか？');render();return true}if(b.dataset.unblock){if(confirm('ブロックを解除しますか？')){state.blocks=state.blocks.filter(x=>!(x.from===state.current&&x.to===b.dataset.unblock));save();resetCards();render()}return true}if(b.hasAttribute('data-accept-setting')){settings(state.current).acceptPlans=settings(state.current).acceptPlans===false;save();render();return true}return false}
+function phase2Submit(e){if(e.target.id!=='plan-form')return false;e.preventDefault();const f=new FormData(e.target), dateTime=`${f.get('date')}T${f.get('time')}`,duration=Number(f.get('duration')||30),place=String(f.get('place')),note=String(f.get('note')).trim();if(!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):00$/.test(dateTime)||!durations.includes(duration)||!Number.isFinite(new Date(dateTime).getTime())||new Date(dateTime)<=new Date()||!places.includes(place)){toast('未来の日時と指定の場所を選んでください');return true}let p;if(planMode==='new'){if(!canRequest(planTarget)){toast('現在はこの相手に申請できません');return true}p={id:uid(),people:[state.current,planTarget],proposer:state.current,dateTime,duration,endDateTime:localStamp(planEnd({dateTime,duration})),place,note,status:'pending',autoApproveAt:Date.now()+2000};if(!confirm(`${planText(p)}\nこの内容で申請しますか？`))return true;plans().push(p);notify(planTarget,'request',p.id,`${user().name}さんから予定の申請が届きました：${planText(p)}`,`request:${p.id}`)}else{p=plans().find(p=>p.id===selectedPlan&&p.people.includes(state.current));if(!p||!['pending','revised'].includes(p.status)||p.proposer===state.current||blocked(...p.people)){toast('この予定は再提案できません');return true}if(!confirm(`${planText({dateTime,duration,place})}\nこの内容で再提案しますか？`))return true;p.autoApproveAt=null;p.proposer=state.current;p.dateTime=dateTime;p.duration=duration;p.endDateTime=localStamp(planEnd({dateTime,duration}));p.place=place;p.note=note;p.status='revised';notify(planTarget,'revise',p.id,`${user().name}さんから再提案が届きました：${planText(p)}`,`revise:${p.id}:${uid()}`)}selectedPlan=p.id;save();screen='plan-detail';render();scheduleAutoApprovals();toast('体験用の予定を保存しました');return true}
+
+async function init(){let defaults;try{const response=await fetch('./data/students.json');if(!response.ok)throw Error();defaults=(await response.json()).students;if(!Array.isArray(defaults))throw Error();try{const holidays=await fetch('./data/holidays.json');if(!holidays.ok)throw Error();holidayData=await holidays.json();if(!Array.isArray(holidayData.years)||!holidayData.dates)throw Error()}catch{holidayData={years:[],dates:{}}}}catch{app.innerHTML='<p class="notice">体験データを読み込めませんでした。HTTPサーバーで開き直してください。</p>';return}try{const raw=localStorage.getItem(KEY);if(raw){const saved=JSON.parse(raw);if(saved.version!==1||!Array.isArray(saved.students)||!Array.isArray(saved.hearts)||!Array.isArray(saved.blocks)||!saved.settings||(saved.current!==null&&!saved.students.some(s=>s.id===saved.current)))throw Error();state=saved}}catch{storageWarning='保存データを読み込めませんでした。元データを保持しています。保存には設定からの初期化が必要です。';recoveryMode=true;state=null}if(!state){state={version:1,current:null,students:defaults,hearts:[],blocks:[],settings:{},notifications:[]};const ids=['s1','s2','s3','s4','s5','s6'];for(let i=0;i<ids.length;i++){const from=ids[i],to=ids[(i+1)%ids.length];if(person(from)&&person(to)){state.hearts.push({from,to});notify(to,'heart',from,`${person(from).name}さんから興味が届きました`,`initial-heart:${from}:${to}`)}}if(!recoveryMode)save()}else state.students.forEach(saved=>{const original=defaults.find(item=>item.id===saved.id);if(original)saved.photo=original.photo||''});if(state.current){screen='discover';resetCards();refreshPlans()}render();playPendingEffects();scheduleAutoApprovals();setInterval(()=>{if(state.current){refreshPlans();updateBell();if(['plans','notifications'].includes(screen))render();playPendingEffects()}},60000)}
+init();
